@@ -1,0 +1,529 @@
+DROP DATABASE IF EXISTS restaurante;
+CREATE DATABASE restaurante CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+USE restaurante;
+
+-- Roles de usuario
+CREATE TABLE rol (
+  id_rol INT AUTO_INCREMENT PRIMARY KEY,
+  nombre VARCHAR(50) NOT NULL UNIQUE,
+  descripcion VARCHAR(255)
+) ENGINE=InnoDB;
+
+-- Usuarios del sistema (para login)
+CREATE TABLE usuario (
+  id_usuario INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(100) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  correo VARCHAR(150),
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  id_rol INT NOT NULL,
+  creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actualizado_en DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_usuario_rol FOREIGN KEY (id_rol) REFERENCES rol(id_rol)
+    ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Empleado (puede vincular a un usuario)
+CREATE TABLE empleado (
+  id_empleado INT AUTO_INCREMENT PRIMARY KEY,
+  id_usuario INT NULL UNIQUE, -- un empleado puede tener credenciales (usuario)
+  nombre_completo VARCHAR(150) NOT NULL,
+  ci_nit VARCHAR(50),
+  cargo VARCHAR(80),
+  horario VARCHAR(100),
+  salario DECIMAL(12,2),
+  telefono VARCHAR(50),
+  email VARCHAR(150),
+  fecha_ingreso DATE,
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  CONSTRAINT fk_empleado_usuario FOREIGN KEY (id_usuario) REFERENCES usuario(id_usuario)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Clientes
+CREATE TABLE cliente (
+  id_cliente INT AUTO_INCREMENT PRIMARY KEY,
+  nombre_completo VARCHAR(150) NOT NULL,
+  nit_ci VARCHAR(50) UNIQUE,
+  telefono VARCHAR(50),
+  correo VARCHAR(150),
+  fecha_registro DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  activo BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+
+-- Direcciones de cliente (varias por cliente)
+CREATE TABLE direccion (
+  id_direccion INT AUTO_INCREMENT PRIMARY KEY,
+  id_cliente INT NOT NULL,
+  tipo ENUM('domicilio','envio','facturacion','otro') NOT NULL DEFAULT 'domicilio',
+  direccion_texto VARCHAR(255) NOT NULL,
+  ciudad VARCHAR(100),
+  departamento VARCHAR(100),
+  referencia VARCHAR(255),
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  CONSTRAINT fk_direccion_cliente FOREIGN KEY (id_cliente) REFERENCES cliente(id_cliente)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Categorías de producto
+CREATE TABLE categoria_producto (
+  id_categoria INT AUTO_INCREMENT PRIMARY KEY,
+  nombre VARCHAR(100) NOT NULL UNIQUE,
+  descripcion VARCHAR(255)
+) ENGINE=InnoDB;
+
+-- Productos (platos, bebidas, postres)
+CREATE TABLE producto (
+  id_producto INT AUTO_INCREMENT PRIMARY KEY,
+  nombre VARCHAR(150) NOT NULL,
+  id_categoria INT NULL,
+  descripcion TEXT,
+  precio DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  disponible BOOLEAN NOT NULL DEFAULT TRUE,
+  creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actualizado_en DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_producto_categoria FOREIGN KEY (id_categoria) REFERENCES categoria_producto(id_categoria)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Ingredientes / insumos
+CREATE TABLE ingrediente (
+  id_ingrediente INT AUTO_INCREMENT PRIMARY KEY,
+  nombre VARCHAR(150) NOT NULL UNIQUE,
+  unidad_medida VARCHAR(30) NOT NULL, -- ej: kg, L, unidad, gr
+  stock_actual DECIMAL(12,3) NOT NULL DEFAULT 0.000,
+  stock_minimo DECIMAL(12,3) NOT NULL DEFAULT 0.000,
+  activo BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+
+-- Relación Producto <-> Ingrediente (Receta): cantidad del ingrediente que usa el producto
+drop table receta;
+CREATE TABLE receta (
+  id_receta INT AUTO_INCREMENT PRIMARY KEY,
+  id_producto INT NOT NULL,
+  id_ingrediente INT NOT NULL,
+  cantidad DECIMAL(12,3) NOT NULL, -- cantidad en la unidad del ingrediente
+  nota VARCHAR(255),
+  UNIQUE KEY ux_receta_producto_ingrediente (id_producto, id_ingrediente),
+  CONSTRAINT fk_receta_producto FOREIGN KEY (id_producto) REFERENCES producto(id_producto)
+  ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_receta_ingrediente FOREIGN KEY (id_ingrediente) REFERENCES ingrediente(id_ingrediente)
+    ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Movimientos de inventario para ingredientes (entrada/salida)
+CREATE TABLE inventario_movimiento (
+  id_movimiento INT AUTO_INCREMENT PRIMARY KEY,
+  id_ingrediente INT NOT NULL,
+  tipo ENUM('entrada','salida','ajuste') NOT NULL,
+  cantidad DECIMAL(12,3) NOT NULL,
+  fecha_movimiento DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  referencia VARCHAR(255),
+  id_empleado INT NULL, -- quien registró
+  CONSTRAINT fk_invmov_ingrediente FOREIGN KEY (id_ingrediente) REFERENCES ingrediente(id_ingrediente)
+    ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_invmov_empleado FOREIGN KEY (id_empleado) REFERENCES empleado(id_empleado)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Pedidos (mesa, llevar, delivery)
+CREATE TABLE pedido (
+  id_pedido INT AUTO_INCREMENT PRIMARY KEY,
+  id_cliente INT NULL,
+  id_empleado INT NULL, -- mesero o quien atiende
+  tipo ENUM('mesa','llevar','delivery') NOT NULL DEFAULT 'mesa',
+  mesa VARCHAR(20), -- opcional para pedidos en mesa
+  direccion_envio_id INT NULL, -- FK a direccion si es delivery
+  fecha_pedido DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  estado ENUM('pendiente','en_preparacion','listo','entregado','cancelado') NOT NULL DEFAULT 'pendiente',
+  total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  observaciones TEXT,
+  CONSTRAINT fk_pedido_cliente FOREIGN KEY (id_cliente) REFERENCES cliente(id_cliente)
+    ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT fk_pedido_empleado FOREIGN KEY (id_empleado) REFERENCES empleado(id_empleado)
+    ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT fk_pedido_direccion FOREIGN KEY (direccion_envio_id) REFERENCES direccion(id_direccion)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Detalle de pedido (líneas)
+CREATE TABLE detalle_pedido (
+  id_detalle INT AUTO_INCREMENT PRIMARY KEY,
+  id_pedido INT NOT NULL,
+  id_producto INT NOT NULL,
+  cantidad INT NOT NULL DEFAULT 1,
+  precio_unitario DECIMAL(12,2) NOT NULL,
+  subtotal DECIMAL(12,2) NOT NULL,
+  estado_linea ENUM('pendiente','preparando','listo','servido','cancelado') NOT NULL DEFAULT 'pendiente',
+  CONSTRAINT fk_detalle_pedido_pedido FOREIGN KEY (id_pedido) REFERENCES pedido(id_pedido)
+    ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_detalle_pedido_producto FOREIGN KEY (id_producto) REFERENCES producto(id_producto)
+    ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Facturas/Boletas
+CREATE TABLE factura (
+  id_factura INT AUTO_INCREMENT PRIMARY KEY,
+  id_pedido INT NOT NULL UNIQUE,
+  numero_factura VARCHAR(50) NOT NULL UNIQUE,
+  fecha_factura DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  subtotal DECIMAL(12,2) NOT NULL,
+  impuestos DECIMAL(12,2) NOT NULL,
+  descuento DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  total DECIMAL(12,2) NOT NULL,
+  estado ENUM('activa','anulada') NOT NULL DEFAULT 'activa',
+  CONSTRAINT fk_factura_pedido FOREIGN KEY (id_pedido) REFERENCES pedido(id_pedido)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Pagos
+CREATE TABLE pago (
+  id_pago INT AUTO_INCREMENT PRIMARY KEY,
+  id_pedido INT NULL,
+  id_factura INT NULL,
+  fecha_pago DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  forma_pago ENUM('efectivo','tarjeta','transferencia','qr') NOT NULL,
+  monto DECIMAL(12,2) NOT NULL,
+  detalles VARCHAR(255),
+  id_empleado INT NULL, -- recepcionista/cajero
+  CONSTRAINT fk_pago_pedido FOREIGN KEY (id_pedido) REFERENCES pedido(id_pedido)
+    ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT fk_pago_factura FOREIGN KEY (id_factura) REFERENCES factura(id_factura)
+    ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT fk_pago_empleado FOREIGN KEY (id_empleado) REFERENCES empleado(id_empleado)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Promociones / descuentos simples (opcional)
+CREATE TABLE promocion (
+  id_promocion INT AUTO_INCREMENT PRIMARY KEY,
+  codigo VARCHAR(50) UNIQUE,
+  descripcion VARCHAR(255),
+  tipo ENUM('porcentaje','monto') DEFAULT 'porcentaje',
+  valor DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  fecha_inicio DATE,
+  fecha_fin DATE,
+  activo BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+
+-- Relación pedidos <-> promociones (si aplica)
+CREATE TABLE pedido_promocion (
+  id_pedido INT NOT NULL,
+  id_promocion INT NOT NULL,
+  PRIMARY KEY (id_pedido, id_promocion),
+  CONSTRAINT fk_pp_pedido FOREIGN KEY (id_pedido) REFERENCES pedido(id_pedido)
+    ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_pp_promocion FOREIGN KEY (id_promocion) REFERENCES promocion(id_promocion)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- Índices útiles
+CREATE INDEX idx_producto_nombre ON producto(nombre);
+CREATE INDEX idx_ingrediente_nombre ON ingrediente(nombre);
+CREATE INDEX idx_pedido_fecha ON pedido(fecha_pedido);
+CREATE INDEX idx_factura_num ON factura(numero_factura);
+
+-- VISTA simple para total calculado de pedido (ejemplo)
+DROP VIEW IF EXISTS vista_total_pedido;
+CREATE VIEW vista_total_pedido AS
+SELECT p.id_pedido,
+       COALESCE(SUM(d.subtotal),0) AS total_lineas,
+       p.total AS total_pedido_stored
+FROM pedido p
+LEFT JOIN detalle_pedido d ON d.id_pedido = p.id_pedido
+GROUP BY p.id_pedido;
+
+SET FOREIGN_KEY_CHECKS = 1;
+
+-- ROL
+INSERT INTO rol (nombre, descripcion) VALUES
+('Administrador', 'Acceso total al sistema'),
+('Cajero', 'Gestión de ventas y pagos'),
+('Mesero', 'Atiende pedidos en mesa'),
+('ClienteOnline', 'Clientes que hacen pedidos online');
+
+select * from rol;
+
+-- USUARIO
+INSERT INTO usuario (username, password_hash, correo, id_rol) VALUES
+('admin', 'hash_admin', 'admin@restaurante.com', 1),
+('cajero1', 'hash_cajero', 'cajero1@restaurante.com', 2),
+('mesero1', 'hash_mesero', 'mesero1@restaurante.com', 3);
+
+select * from usuario;
+
+-- EMPLEADO
+
+INSERT INTO empleado (id_usuario, nombre_completo, ci_nit, cargo, horario, salario, telefono, email, fecha_ingreso) VALUES
+(1, 'Carlos Pérez', '1234567 LP', 'Administrador', 'L-V 09:00-18:00', 5000.00, '70111111', 'carlos@restaurante.com', '2022-01-10'),
+(2, 'María Gómez', '2345678 CB', 'Cajera', 'L-D 10:00-20:00', 3500.00, '70222222', 'maria@restaurante.com', '2023-03-05'),
+(3, 'Luis Fernández', '3456789 SC', 'Mesero', 'L-D 12:00-22:00', 3000.00, '70333333', 'luis@restaurante.com', '2023-06-15');
+
+select * from empleado;
+-- CLIENTE
+INSERT INTO cliente (nombre_completo, nit_ci, telefono, correo) VALUES
+('Ana Torres', '6789123 LP', '70444444', 'ana@mail.com'),
+('Jorge Ramírez', '7891234 CB', '70555555', 'jorge@mail.com');
+
+select * from cliente;
+
+-- DIRECCION
+INSERT INTO direccion (id_cliente, tipo, direccion_texto, ciudad, departamento, referencia) VALUES
+(1, 'domicilio', 'Av. América 1234', 'Cochabamba', 'Cochabamba', 'Frente a la plaza'),
+(1, 'facturacion', 'Calle Bolívar 456', 'Cochabamba', 'Cochabamba', 'Edificio azul'),
+(2, 'envio', 'Zona Norte, Calle Aroma 789', 'Santa Cruz', 'Santa Cruz', 'A lado del mercado');
+
+select * from direccion;
+
+-- CATEGORIA PRODUCTO
+INSERT INTO categoria_producto (nombre, descripcion) VALUES
+('Plato Fuerte', 'Comidas principales'),
+('Bebida', 'Refrescos y jugos'),
+('Postre', 'Dulces y repostería');
+
+select * from categoria_producto;
+
+-- PRODUCTO
+INSERT INTO producto (nombre, id_categoria, descripcion, precio, disponible) VALUES
+('Pique Macho', 1, 'Carne de res, salchicha, papas fritas, huevo', 45.00, TRUE),
+('Milanesa de Pollo', 1, 'Filete de pollo empanizado con guarnición', 35.00, TRUE),
+('Jugo de Naranja', 2, 'Jugo natural exprimido', 10.00, TRUE),
+('Helado de Vainilla', 3, 'Postre frío sabor vainilla', 12.00, TRUE);
+
+select * from producto;
+
+-- INGREDIENTE
+INSERT INTO ingrediente (nombre, unidad_medida, stock_actual, stock_minimo) VALUES
+('Carne de res', 'kg', 20, 5),
+('Salchicha', 'kg', 15, 5),
+('Papa', 'kg', 30, 10),
+('Huevo', 'unidad', 50, 10),
+('Pollo', 'kg', 25, 5),
+('Naranja', 'kg', 40, 10),
+('Leche', 'L', 10, 3);
+
+select * from ingrediente;
+
+-- RECETA (producto -> ingredientes)
+INSERT INTO receta (id_producto, id_ingrediente, cantidad, nota) VALUES
+(1, 1, 0.25, 'Carne por plato'),
+(1, 2, 0.10, 'Salchicha por plato'),
+(1, 3, 0.30, 'Papa por plato'),
+(1, 4, 2, 'Huevos por plato'),
+(2, 5, 0.20, 'Pollo por plato'),
+(2, 3, 0.20, 'Papa acompañamiento'),
+(3, 6, 0.30, 'Naranja por vaso'),
+(4, 7, 0.20, 'Leche para preparar');
+
+select * from receta;
+
+-- PEDIDO
+INSERT INTO pedido (id_cliente, id_empleado, tipo, mesa, estado, total) VALUES
+(1, 3, 'mesa', 'M1', 'pendiente', 0),
+(2, 3, 'delivery', NULL, 'pendiente', 0);
+
+-- DETALLE PEDIDO
+INSERT INTO detalle_pedido (id_pedido, id_producto, cantidad, precio_unitario, subtotal, estado_linea) VALUES
+(1, 1, 2, 45.00, 90.00, 'pendiente'),
+(1, 3, 2, 10.00, 20.00, 'pendiente'),
+(2, 2, 1, 35.00, 35.00, 'pendiente'),
+(2, 4, 2, 12.00, 24.00, 'pendiente');
+
+-- FACTURA
+INSERT INTO factura (id_pedido, numero_factura, subtotal, impuestos, descuento, total) VALUES
+(1, 'F001-0001', 110.00, 14.30, 0.00, 124.30),
+(2, 'F001-0002', 59.00, 7.67, 0.00, 66.67);
+
+select * from factura;
+-- PAGO
+INSERT INTO pago (id_pedido, id_factura, forma_pago, monto, detalles, id_empleado) VALUES
+(1, 1, 'efectivo', 124.30, 'Pago completo en efectivo', 2),
+(2, 2, 'tarjeta', 66.67, 'Pago con tarjeta débito', 2);
+
+select * from pago;
+
+-- PROMOCION
+INSERT INTO promocion (codigo, descripcion, tipo, valor, fecha_inicio, fecha_fin, activo) VALUES
+('PROMO10', 'Descuento del 10% en postres', 'porcentaje', 10, '2025-01-01', '2025-12-31', TRUE),
+('PROMO20', 'Descuento Bs.20 en pedidos mayores a Bs.100', 'monto', 20, '2025-01-01', '2025-12-31', TRUE);
+
+select * from promocion;
+
+-- PEDIDO_PROMOCION
+INSERT INTO pedido_promocion (id_pedido, id_promocion) VALUES
+(1, 1),
+(2, 2);
+
+select * from pedido_promocion;
+
+
+DELIMITER //
+CREATE FUNCTION fn_total_pedido(p_id INT) 
+RETURNS DECIMAL(12,2)
+DETERMINISTIC
+BEGIN
+  DECLARE total DECIMAL(12,2);
+  
+  SELECT COALESCE(SUM(subtotal),0) 
+  INTO total
+  FROM detalle_pedido
+  WHERE id_pedido = p_id;
+
+  RETURN total;
+END;
+//
+DELIMITER ;
+
+
+SELECT fn_total_pedido(1) AS total_pedido1;
+
+
+
+DELIMITER //
+CREATE FUNCTION fn_stock_ingrediente(p_id INT) 
+RETURNS DECIMAL(12,3)
+DETERMINISTIC
+BEGIN
+  DECLARE stock DECIMAL(12,3);
+
+  SELECT stock_actual 
+  INTO stock
+  FROM ingrediente
+  WHERE id_ingrediente = p_id;
+
+  RETURN COALESCE(stock,0);
+END;
+//
+DELIMITER ;
+
+
+SELECT fn_stock_ingrediente(1) AS stock_carne_res;
+
+
+
+TRIGGER: actualizar total del pedido cuando se inserta un detalle
+DELIMITER //
+CREATE TRIGGER trg_detalle_insert AFTER INSERT ON detalle_pedido
+FOR EACH ROW
+BEGIN
+  UPDATE pedido 
+  SET total = (SELECT SUM(subtotal) FROM detalle_pedido WHERE id_pedido = NEW.id_pedido)
+  WHERE id_pedido = NEW.id_pedido;
+END;
+//
+DELIMITER ;
+
+-- TRIGGER: actualizar total del pedido cuando se actualiza un detalle
+DELIMITER //
+CREATE TRIGGER trg_detalle_update AFTER UPDATE ON detalle_pedido
+FOR EACH ROW
+BEGIN
+  UPDATE pedido 
+  SET total = (SELECT SUM(subtotal) FROM detalle_pedido WHERE id_pedido = NEW.id_pedido)
+  WHERE id_pedido = NEW.id_pedido;
+END;
+//
+DELIMITER ;
+
+-- TRIGGER: actualizar total del pedido cuando se elimina un detalle
+DELIMITER //
+CREATE TRIGGER trg_detalle_delete AFTER DELETE ON detalle_pedido
+FOR EACH ROW
+BEGIN
+  UPDATE pedido 
+  SET total = (SELECT SUM(subtotal) FROM detalle_pedido WHERE id_pedido = OLD.id_pedido)
+  WHERE id_pedido = OLD.id_pedido;
+END;
+//
+DELIMITER ;
+
+-- TRIGGER: descontar ingredientes del inventario cuando una línea de pedido pasa a "preparando"
+DELIMITER //
+CREATE TRIGGER trg_consumo_stock AFTER UPDATE ON detalle_pedido
+FOR EACH ROW
+BEGIN
+  IF NEW.estado_linea = 'preparando' AND OLD.estado_linea <> 'preparando' THEN
+    INSERT INTO inventario_movimiento(id_ingrediente, tipo, cantidad, referencia, id_empleado)
+    SELECT r.id_ingrediente, 'salida', r.cantidad * NEW.cantidad,
+           CONCAT('Consumo pedido ', NEW.id_pedido),
+           NULL
+    FROM receta r
+    WHERE r.id_producto = NEW.id_producto;
+    
+    -- Actualizar stock de ingredientes
+    UPDATE ingrediente i
+    JOIN receta r ON i.id_ingrediente = r.id_ingrediente
+    SET i.stock_actual = i.stock_actual - (r.cantidad * NEW.cantidad)
+    WHERE r.id_producto = NEW.id_producto;
+  END IF;
+END;
+//
+DELIMITER ;
+
+select * from detalle_pedido;
+
+DELIMITER //
+CREATE PROCEDURE sp_reporte_ventas(IN fecha_inicio DATE, IN fecha_fin DATE)
+BEGIN
+  SELECT p.id_pedido, c.nombre_completo AS cliente, p.fecha_pedido, p.total, p.estado
+  FROM pedido p
+  LEFT JOIN cliente c ON c.id_cliente = p.id_cliente
+  WHERE DATE(p.fecha_pedido) BETWEEN fecha_inicio AND fecha_fin 
+  ORDER BY p.fecha_pedido;
+END;
+//
+DELIMITER ;
+
+describe cliente;
+
+-- Reporte de productos más vendidos
+DELIMITER //
+CREATE PROCEDURE sp_productos_mas_vendidos(IN limite INT)
+BEGIN
+  SELECT pr.nombre, SUM(dp.cantidad) AS total_vendido
+  FROM detalle_pedido dp
+  JOIN producto pr ON pr.id_producto = dp.id_producto
+  GROUP BY pr.id_producto, pr.nombre
+  ORDER BY total_vendido DESC
+  LIMIT limite;
+END;
+//
+DELIMITER ;
+
+describe 
+
+call sp_productos_mas_vendidos();
+-- Reporte de stock bajo
+DELIMITER //
+CREATE PROCEDURE sp_stock_bajo()
+BEGIN
+  SELECT id_ingrediente, nombre, stock_actual, stock_minimo
+  FROM ingrediente
+  WHERE stock_actual <= stock_minimo;
+END;
+//
+DELIMITER ;
+
+-- Reporte de asistencia de empleados (ejemplo con inventario_movimiento como proxy de actividad)
+DELIMITER //
+CREATE PROCEDURE sp_reporte_asistencia()
+BEGIN
+  SELECT e.id_empleado, e.nombre_completo, COUNT(im.id_movimiento) AS registros
+  FROM empleado e
+  LEFT JOIN inventario_movimiento im ON im.id_empleado = e.id_empleado
+  GROUP BY e.id_empleado, e.nombre_completo;
+END;
+//
+DELIMITER ;
+
+
+
+
+create user 'lA DELICIA'@'localhost' identified by '7070';
+
+GRANT ALL PRIVILEGES ON restaurante.* TO 'lA DELICIA'@'localhost';
+
+FLUSH PRIVILEclienteGES;
+
+-- Usuario de un solo privilegio
+CREATE USER 'Pepito'@'localhost' IDENTIFIED BY '1234';
